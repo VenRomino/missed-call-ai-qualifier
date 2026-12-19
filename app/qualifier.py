@@ -131,23 +131,21 @@ class ClaudeQualifier:
         self.settings = settings
         # Runs in a background task, so a short timeout + one retry is plenty.
         self.client = client or anthropic.Anthropic(timeout=10.0, max_retries=1)
+        self.last_usage = None  # token usage of the last call (smoke test, logging)
 
     def extract(self, business: str, trade: str, transcript: list[tuple[str, str]]) -> LeadDetails:
         s = self.settings
-        extra_body = {}
-        if s.claude_temperature is not None:
-            # SDK 1.x dropped sampling params from the signature; API 2023-06-01 still
-            # accepts them for Haiku 4.5, so they go through extra_body.
-            extra_body["temperature"] = s.claude_temperature
         try:
+            # No temperature/top_p/top_k: API version 2026-10-21 rejects them on every model.
+            # Haiku 5.5 accepts a forced tool call; the response then skips thinking.
             response = self.client.messages.create(
-                model=s.claude_model,
-                max_tokens=s.claude_max_tokens,
+                model=s.qualifier_model,
+                max_tokens=s.qualifier_max_tokens,
+                output_config={"effort": s.qualifier_effort},
                 system=SYSTEM_PROMPT.format(business=business, trade=trade),
                 messages=[{"role": "user", "content": render_transcript(transcript)}],
                 tools=[RECORD_LEAD_TOOL],
                 tool_choice={"type": "tool", "name": "record_lead"},
-                extra_body=extra_body or None,
             )
         except anthropic.APIConnectionError:
             log.exception("Claude unreachable; using fallback question")
@@ -159,8 +157,18 @@ class ClaudeQualifier:
             log.exception("Claude API error; using fallback question")
             return LeadDetails(next_question=FALLBACK_QUESTIONS["job_summary"])
 
+        self.last_usage = getattr(response, "usage", None)
+        if response.stop_reason == "refusal":
+            details = getattr(response, "stop_details", None)
+            log.warning("Claude refused (category=%s); using fallback question",
+                        getattr(details, "category", None))
+            return LeadDetails(next_question=FALLBACK_QUESTIONS["job_summary"])
         if response.stop_reason == "max_tokens":
-            log.warning("Claude hit max_tokens=%s; tool input may be incomplete", s.claude_max_tokens)
+            # A tool call cut off mid-way can't be trusted. Ask a plain question instead;
+            # the next reply re-reads the whole thread anyway.
+            log.warning("Claude hit max_tokens=%s; using fallback question", s.qualifier_max_tokens)
+            return LeadDetails(next_question=FALLBACK_QUESTIONS["job_summary"])
+        # Read blocks by type: Haiku 5.5 may put thinking blocks before the tool call.
         for block in response.content:
             if block.type == "tool_use" and block.name == "record_lead" and isinstance(block.input, dict):
                 return parse_tool_input(block.input)
