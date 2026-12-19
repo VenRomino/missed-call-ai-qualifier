@@ -9,13 +9,19 @@ from app.alerts import AdminAlerter
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.deps import Deps
+from app.qualifier import ClaudeQualifier, Qualifier
 from app.sms import SmsSender, TwilioSmsSender
 from app.webhooks import router as webhook_router
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 
 
-def create_app(settings: Settings | None = None, *, sender: SmsSender | None = None) -> FastAPI:
+def create_app(
+    settings: Settings | None = None,
+    *,
+    sender: SmsSender | None = None,
+    qualifier: Qualifier | None = None,
+) -> FastAPI:
     settings = settings or get_settings()
     engine = make_engine(settings.database_url)
     session_factory = make_session_factory(engine)
@@ -24,6 +30,7 @@ def create_app(settings: Settings | None = None, *, sender: SmsSender | None = N
         session_factory=session_factory,
         sender=sender or TwilioSmsSender(settings.twilio_account_sid, settings.twilio_auth_token),
         alerter=AdminAlerter(settings),
+        qualifier=qualifier or ClaudeQualifier(settings),
     )
 
     app = FastAPI(title="Missed-call AI lead qualifier", docs_url=None, redoc_url=None)

@@ -9,6 +9,7 @@ from twilio.twiml.voice_response import VoiceResponse
 
 from app import templates
 from app.calls import handle_missed_call, log_event
+from app.conversation import handle_inbound_sms
 from app.deps import Deps
 from app.jobs import run_for_client
 from app.models import Client
@@ -80,4 +81,9 @@ async def sms(
             log_event(db, client, "tradie_reply_ignored", sender)
             db.commit()
             return xml(MessagingResponse())
+        client_id = client.id
+
+    num_media = int(form.get("NumMedia", "0") or 0)
+    background.add_task(run_for_client, deps, client_id, handle_inbound_sms,
+                        sender, form.get("Body", ""), num_media)
     return xml(MessagingResponse())
