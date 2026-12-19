@@ -60,3 +60,9 @@ def test_opt_out_survives_failed_confirmation(call, text, sender, db):
     text("STOP")
     assert conversations(db)[-1].status == "opted_out"
     assert "opted_out" in events(db)
+
+
+def test_opt_out_confirmation_is_strictly_factual():
+    # Spam Act 2003: the confirmation must not carry marketing. Pin the exact wording.
+    from app.templates import opt_out_confirmation
+    assert opt_out_confirmation() == "You have been unsubscribed and will receive no further messages."

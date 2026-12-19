@@ -87,6 +87,20 @@ curl -X POST localhost:8000/webhooks/sms -d From=+61400111222 -d To=+61488000111
      -d "Body=burst pipe in liverpool" -d NumMedia=0
 ```
 
+## Live smoke test
+
+Run it where your keys are (for example with `railway run`), so they never leave your
+environment:
+
+```bash
+railway run python -m scripts.smoke_test --from +61488XXXXXX --to +614YYYYYYYY
+```
+
+It writes, reads back and deletes one `events` row; makes one Claude call and prints the
+parsed lead and token usage; and sends one SMS to your phone, printing the local and
+Twilio-reported segment counts. Use `--skip-db`, `--skip-claude` or `--skip-sms` to run a
+part on its own. It exits non-zero if any part fails.
+
 ## Deploy on Railway
 
 1. Create a project from this repo and add the PostgreSQL plugin (`DATABASE_URL` is injected).
