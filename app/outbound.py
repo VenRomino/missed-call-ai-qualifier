@@ -74,7 +74,13 @@ def send_sms(
         log.warning("client %s at monthly cap; skipped non-essential SMS", client.id)
         return False
 
-    sid = deps.sender.send(client.twilio_number, to, body)
+    try:
+        sid = deps.sender.send(client.twilio_number, to, body)
+    except Exception:
+        # e.g. Twilio error 21610 (recipient replied STOP at carrier level). Log and
+        # carry on so the rest of the transaction (opt-out rows, status) still commits.
+        log.exception("SMS send to %s failed", mask(to))
+        return False
     db.add(
         Message(
             conversation_id=conversation.id if conversation else None,

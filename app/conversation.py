@@ -9,8 +9,9 @@ from sqlalchemy.orm import Session
 from app import rules, templates
 from app.calls import is_expired, latest_conversation, log_event
 from app.deps import Deps
-from app.models import Client, Conversation, Message
-from app.outbound import cap_reached, send_sms
+from app.models import Client, Conversation, Message, OptOut
+from app.opt_out import detect_opt_out
+from app.outbound import cap_reached, is_opted_out, send_sms
 from app.qualifier import FALLBACK_QUESTIONS, LeadDetails
 
 log = logging.getLogger(__name__)
@@ -65,9 +66,33 @@ def qualify(db: Session, deps: Deps, client: Client, conv: Conversation) -> Lead
         return LeadDetails(next_question=FALLBACK_QUESTIONS["job_summary"])
 
 
+def handle_opt_out(db: Session, deps: Deps, client: Client, caller: str, body: str,
+                   keyword: str, now: datetime) -> None:
+    conv = latest_conversation(db, client, caller)
+    if conv is not None and not is_expired(conv, now):
+        db.add(Message(conversation_id=conv.id, client_id=client.id, direction="inbound",
+                       recipient_role="caller", body=body, segments=1, created_at=now))
+        conv.status = "opted_out"
+    if is_opted_out(db, client, caller):
+        return  # already unsubscribed: one confirmation only, ever
+    db.add(OptOut(client_id=client.id, caller_number=caller, keyword=keyword, created_at=now))
+    db.flush()
+    log_event(db, client, "opted_out", caller, detail=keyword)
+    send_sms(db, deps, client, caller, templates.opt_out_confirmation(), role="caller",
+             now=now, conversation=conv, bypass_opt_out=True)
+
+
 def handle_inbound_sms(
     db: Session, deps: Deps, client: Client, caller: str, body: str, num_media: int, now: datetime
 ) -> None:
+    keyword = detect_opt_out(body)
+    if keyword:
+        handle_opt_out(db, deps, client, caller, body, keyword, now)
+        return
+    if is_opted_out(db, client, caller):
+        log_event(db, client, "message_from_opted_out", caller)
+        return
+
     conv = open_conversation(db, client, caller, now)
     db.add(Message(conversation_id=conv.id, client_id=client.id, direction="inbound",
                    recipient_role="caller", body=body, segments=1, created_at=now))
