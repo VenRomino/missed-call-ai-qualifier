@@ -21,7 +21,7 @@ Tradie's phone: "NEW LEAD (today): Burst pipe in Liverpool. Call +61400111222"
 ```
 
 Stack: Python 3.12, FastAPI, SQLAlchemy 2 on PostgreSQL (Railway), Twilio Programmable
-Voice + SMS, and the Anthropic API (`claude-haiku-4-5-20251001`).
+Voice + SMS, and the Anthropic API (`claude-haiku-5-5`).
 
 ## Engineering problems worth reading about
 
@@ -33,7 +33,7 @@ The spec is short. Most of the work is in the guardrails around it:
 | **Carrier caller ID** | After `*61*` forwarding, some carriers show the tradie's own number as the caller. The system would then text the tradie as a "lead", and could loop. | The first check on both webhooks is `From == tradie_mobile` (`carrier_self_loop` / `tradie_reply_ignored`). Twilio's `ForwardedFrom` is logged for the carrier tests. |
 | **Untextable callers** | Private numbers and landlines can't receive SMS, but Twilio still bills the attempt. | Only `^\+614\d{8}$` is texted. Anything else gets a different voice line and an alert to the tradie. |
 | **Spam Act 2003 opt-outs** | Matching any "stop" would unsubscribe "my tap won't stop leaking". Matching only exact `STOP` misses "please stop texting me". | Exact keywords on the whole message, plus explicit phrases with word boundaries (`app/opt_out.py`). One confirmation per number. Every later text and call is blocked. |
-| **LLM cost and latency** | An open-ended chat can loop, run up tokens and SMS, or wander off-script. | Code decides when the conversation ends, not the model: at most 3 AI questions, `max_tokens=120`, a forced `record_lead` tool call, and output validated in code with deterministic fallback questions. Claude runs in a background task, so a slow API never delays Twilio's webhook. |
+| **LLM cost and latency** | An open-ended chat can loop, run up tokens and SMS, or wander off-script. | Code decides when the conversation ends, not the model: at most 3 AI questions, low effort with a `max_tokens` cap, a forced `record_lead` tool call, and output validated in code with deterministic fallback questions. Claude runs in a background task, so a slow API never delays Twilio's webhook. |
 | **Prompt injection by SMS** | Callers can type anything. | Caller text is sent as a quoted transcript, never as instructions. The model can only fill four fields, and the code validates and length-limits each one. |
 | **Stranded leads** | A caller answers once and goes quiet, so the plumber never hears about it. | A worker runs every 60 seconds and sends a `PARTIAL LEAD` after 5 quiet minutes, then closes the thread. Silent threads expire after 24 hours. |
 | **Runaway SMS spend** | A bot or spam loop texting the number thousands of times. | 30-minute cooldown per caller, a 350-segment monthly alert to the founder, and a 450-segment hard cap that pauses AI questions while still passing leads to the tradie. |
@@ -87,6 +87,20 @@ curl -X POST localhost:8000/webhooks/sms -d From=+61400111222 -d To=+61488000111
      -d "Body=burst pipe in liverpool" -d NumMedia=0
 ```
 
+## Live smoke test
+
+Run it where your keys are (for example with `railway run`), so they never leave your
+environment:
+
+```bash
+railway run python -m scripts.smoke_test --from +61488XXXXXX --to +614YYYYYYYY
+```
+
+It writes, reads back and deletes one `events` row; makes one Claude call and prints the
+parsed lead and token usage; and sends one SMS to your phone, printing the local and
+Twilio-reported segment counts. Use `--skip-db`, `--skip-claude` or `--skip-sms` to run a
+part on its own. It exits non-zero if any part fails.
+
 ## Deploy on Railway
 
 1. Create a project from this repo and add the PostgreSQL plugin (`DATABASE_URL` is injected).
@@ -112,13 +126,22 @@ callers will get. On the tradie's phone:
   the network forwards it
 - postpaid Telstra, Optus or Vodafone only for the MVP
 
-## Claude SDK version
+## Claude model and SDK
 
-`requirements.txt` pins `anthropic>=1.17,<2` on purpose. SDK 2.x sends API version
-`2026-10-21`, which rejects `temperature` on every model, and the spec pins Haiku 4.5 at
-`temperature=0.2`. SDK 1.x has removed `temperature` from its method signature, so it's
-sent through `extra_body`. To move to a newer Haiku and SDK 2.x, set
-`CLAUDE_TEMPERATURE=` (empty), change `CLAUDE_MODEL`, and upgrade the pin.
+The qualifier uses `claude-haiku-5-5` through `anthropic>=2.20`. Things to know:
+
+- **No sampling parameters.** SDK 2.x sends API version `2026-10-21`, which rejects
+  `temperature`, `top_p` and `top_k` on every model. Consistency comes from the forced
+  `record_lead` tool, the enum for urgency and the checks in code.
+- **Thinking.** Haiku 5.5 thinks by default and thinking counts against `max_tokens`.
+  With a forced tool call the response goes straight to the tool call, so
+  `QUALIFIER_EFFORT=low` and `QUALIFIER_MAX_TOKENS=300` leave plenty of headroom.
+- **Blocks are read by type.** Any `thinking` block before the `tool_use` block is skipped.
+- **Fallbacks.** A `refusal` (Haiku 5.5 has no server-side fallback), a `max_tokens`
+  cut-off, a missing tool call or any API error all send a deterministic question
+  instead. A half-finished tool call is never trusted.
+- Settings use a `QUALIFIER_` prefix so they don't clash with `CLAUDE_*` variables set by
+  developer tools.
 
 ## Known limits (MVP)
 

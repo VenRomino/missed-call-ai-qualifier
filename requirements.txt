@@ -5,7 +5,6 @@ pydantic-settings>=2.4,<3
 SQLAlchemy==2.1.10
 psycopg[binary]>=3.2,<4
 twilio==9.14.0
-# Pinned below 2.0 on purpose: SDK 2.x sends API version 2026-10-21, which rejects
-# `temperature`. The locked spec pins claude-haiku-4-5-20251001 at temperature 0.2.
-anthropic>=1.17,<2
+# SDK 2.x sends API version 2026-10-21 (no sampling params; Authorization: Bearer).
+anthropic>=2.20,<3
 tzdata>=2024.1

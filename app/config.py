@@ -16,9 +16,10 @@ class Settings(BaseSettings):
     validate_twilio_signature: bool = True
     twilio_voice: str = "Polly.Olivia-Neural"
 
-    claude_model: str = "claude-haiku-4-5-20251001"
-    claude_max_tokens: int = 120
-    claude_temperature: float | None = 0.2
+    qualifier_model: str = "claude-haiku-5-5"
+    # Headroom for adaptive thinking; the forced tool call itself needs ~100 tokens.
+    qualifier_max_tokens: int = 300
+    qualifier_effort: str = "low"
 
     run_background_worker: bool = True
     worker_interval_seconds: int = 60

@@ -8,7 +8,7 @@ Assumes about 80 missed calls a month and USD 1 = AUD 0.65. From the locked spec
 | Twilio `+614` number | -12.70 | US$8.25 |
 | Twilio SMS (~240 out + ~100 in) | -20.15 | US$12.36 out + US$0.75 in, all single-segment GSM-7 |
 | Voice greeting (~80 x 5 s) | -0.30 | |
-| Claude Haiku | -0.50 | about 2 calls per lead, 120 max output tokens |
+| Claude Haiku 5.5 | -0.10 | about 2 calls per lead; US$0.10 / US$0.50 per M tokens (about 10x cheaper than Haiku 4.5) |
 | Railway compute + Postgres share | -3.50 | |
 | Stripe AU fees | -2.40 | |
 | USD FX conversion | -0.85 | on Twilio and Anthropic bills |

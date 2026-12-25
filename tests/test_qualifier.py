@@ -37,21 +37,39 @@ def test_request_uses_pinned_model_and_settings():
                                   "urgency": "today", "next_question": ""}))
     details = q.extract("Glenfield Plumbing", "plumber", TRANSCRIPT)
     kw = fake.calls[0]
-    assert kw["model"] == "claude-haiku-4-5-20251001"
-    assert kw["max_tokens"] == 120
-    assert kw["extra_body"] == {"temperature": 0.2}
+    assert kw["model"] == "claude-haiku-5-5"
+    assert kw["max_tokens"] == 300
+    assert kw["output_config"] == {"effort": "low"}
     assert kw["tool_choice"] == {"type": "tool", "name": "record_lead"}
     assert "CALLER: burst pipe in liverpool" in kw["messages"][0]["content"]
     assert "Glenfield Plumbing" in kw["system"]
     assert details.is_complete() and details.next_question is None
 
 
-def test_temperature_can_be_turned_off():
+def test_no_sampling_parameters_are_sent():
+    # API version 2026-10-21 (SDK 2.x) rejects these on every model.
     q, fake = make(tool_response({"job_summary": "", "suburb": "", "urgency": "unknown",
-                                  "next_question": "What do you need done?"}),
-                   claude_temperature=None)
+                                  "next_question": "What do you need done?"}))
     q.extract("X", "plumber", TRANSCRIPT)
-    assert fake.calls[0]["extra_body"] is None
+    kw = fake.calls[0]
+    for key in ("temperature", "top_p", "top_k", "extra_body"):
+        assert key not in kw
+
+
+def test_thinking_blocks_before_tool_call_are_skipped():
+    response = NS(stop_reason="tool_use", content=[
+        NS(type="thinking", thinking="", signature="sig"),
+        NS(type="tool_use", name="record_lead",
+           input={"job_summary": "Leak", "suburb": "Casula", "urgency": "today", "next_question": ""}),
+    ])
+    q, _ = make(response)
+    assert q.extract("X", "plumber", TRANSCRIPT).is_complete()
+
+
+def test_refusal_falls_back():
+    response = NS(stop_reason="refusal", stop_details=NS(category="general_harms"), content=[])
+    q, _ = make(response)
+    assert q.extract("X", "plumber", TRANSCRIPT).next_question == "Thanks! What do you need done?"
 
 
 def test_output_is_validated_and_sanitized():
@@ -83,8 +101,8 @@ def test_missing_tool_call_falls_back():
     assert q.extract("X", "plumber", TRANSCRIPT).next_question == "Thanks! What do you need done?"
 
 
-def test_truncated_tool_input_still_parses():
+def test_max_tokens_falls_back_instead_of_trusting_partial_input():
     q, _ = make(tool_response({"job_summary": "Blocked toilet"}, stop_reason="max_tokens"))
     d = q.extract("X", "plumber", TRANSCRIPT)
-    assert d.job_summary == "Blocked toilet"
-    assert d.next_question == "Thanks! What suburb are you in?"
+    assert d.job_summary is None
+    assert d.next_question == "Thanks! What do you need done?"
